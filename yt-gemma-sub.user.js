@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube 字幕 → 繁中（本地 Gemma）
 // @namespace    local.gemma.ytsub
-// @version      4.1
+// @version      4.2
 // @description  攔截 YouTube 播放器的字幕請求→預抓整份逐字稿→本地 Gemma 提前翻譯→依時間軸整句顯示。抓不到時退回即時 CC 模式。字幕框可拖曳並記住位置。全離線。
 // @description:en  Translate YouTube captions to your language in real time using a fully-local LLM via Ollama. Prefetches the full transcript for smooth playback; draggable subtitle box.
 // @author       kaosensen
@@ -28,8 +28,10 @@
   const MODEL        = 'gemma4:e4b-mlx';   // ← 改成你 ollama 已裝的模型（用 `ollama list` 查）。gemma4:*-mlx 是 Apple Silicon 專屬；一般可用 gemma2:2b、llama3.2 等 / change to a model you have
   const KEEP_ALIVE   = '30m';
   const LOOKAHEAD_MS = 30000;
-  const GAP_SPLIT_MS = 1000;
-  const MAX_SENT_CHARS = 140;
+  const GAP_SPLIT_MS = 600;        // 停頓超過此毫秒就斷句（越小越常斷、越貼近影片停頓）
+  const MAX_SEG_MS   = 5000;       // 單段最長顯示時間，讓斷句跟著影片節奏走
+  const MAX_SENT_CHARS = 70;       // 單段字數上限（保底；原本 140 會塞成大塊）
+  const MIN_CLAUSE_CHARS = 28;     // 段落夠長時，遇逗號等次要標點也可斷
   const CONCURRENCY  = 3;
   const FLUSH_STABLE_MS = 700;
   const MAX_WAIT_MS  = 2600;
@@ -204,18 +206,29 @@
     return cues;
   }
   function buildSentences(cues) {
-    const out = []; let cur = null;
+    const out = [];
+    let cur = null;
+    const flush = () => {
+      if (!cur) return;
+      cur.src = cur.src.replace(/\s+/g, ' ').trim(); cur.tgt = null; cur.inflight = false;
+      out.push(cur); cur = null;
+    };
     for (let i = 0; i < cues.length; i++) {
       const c = cues[i];
+      // 先判斷：把這段接上去會不會超過「時間/字數」上限；會的話先收掉目前這句，讓這段開新句
+      if (cur) {
+        const wouldDur = (c.start + c.dur) - cur.startMs;
+        const wouldLen = cur.src.length + 1 + c.text.length;
+        if (wouldDur > MAX_SEG_MS || wouldLen > MAX_SENT_CHARS) flush();
+      }
       if (!cur) cur = { startMs: c.start, endMs: c.start + c.dur, src: c.text };
       else { cur.src += ' ' + c.text; cur.endMs = c.start + c.dur; }
+      // 接完後：句末標點 / 說話停頓 / 夠長遇逗號 → 立刻斷（跟著影片節奏）
       const next = cues[i + 1];
       const gap = next ? (next.start - (c.start + c.dur)) : Infinity;
-      const endsPunct = /[.!?。！？]["')\]]?$/.test(c.text);
-      if (endsPunct || gap > GAP_SPLIT_MS || cur.src.length > MAX_SENT_CHARS || !next) {
-        cur.src = cur.src.replace(/\s+/g, ' ').trim(); cur.tgt = null; cur.inflight = false;
-        out.push(cur); cur = null;
-      }
+      const endsSentence = /[.!?。！？]["')\]]?$/.test(c.text);
+      const endsClause   = /[,;:，、；：]["')\]]?$/.test(c.text);
+      if (endsSentence || gap > GAP_SPLIT_MS || (endsClause && cur.src.length >= MIN_CLAUSE_CHARS) || !next) flush();
     }
     return out;
   }
@@ -293,6 +306,6 @@
   }, 250);
   setInterval(pumpPrefetch, 400);
 
-  dbg('v4.1 已載入（攔截模式，字幕可拖曳）');
-  console.log('[YT-Gemma-Sub v4.1] loaded, model=' + MODEL);
+  dbg('v4.2 已載入（攔截模式，斷句貼近影片節奏）');
+  console.log('[YT-Gemma-Sub v4.2] loaded, model=' + MODEL);
 })();

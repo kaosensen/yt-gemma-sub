@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "YouTube 字幕 → 繁中（本地 Gemma）",
+  "version": "4.2",
+  "description": "用本機 LLM（Ollama）即時把 YouTube 字幕翻成繁中。全離線、不上雲。/ Real-time local-LLM YouTube subtitle translator.",
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["page-hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}
